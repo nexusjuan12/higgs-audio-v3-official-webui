@@ -5,8 +5,8 @@ tags:
 - text-to-speech
 - tts
 - higgs-audio
-- command-line
-- standalone-inference
+- gradio
+- voice-cloning
 language:
 - en
 - zh
@@ -16,81 +16,127 @@ language:
 pipeline_tag: text-to-speech
 ---
 
-# Higgs Audio v3 TTS — standalone command-line inference
+# Higgs Audio v3 Official Web UI
 
-Pure PyTorch/transformers command-line inference for
-[bosonai/higgs-audio-v3-tts-4b](https://huggingface.co/bosonai/higgs-audio-v3-tts-4b) —
-**no SGLang serving stack, no Docker, no HTTP server**. Load the model, type text,
-get a 24 kHz wav.
+Gradio web UI and standalone CLI for the official Boson AI Higgs Audio v3 checkpoint:
 
-The official weights have no native `transformers` support (model type
-`higgs_multimodal_qwen3`); the only published inference path is the
-[SGLang-Omni](https://github.com/sgl-project/sglang-omni) serving framework. This repo
-ports the model logic from SGLang-Omni's reference implementation (Apache-2.0) into a
-small standalone pipeline:
+- `bosonai/higgs-audio-v3-tts-4b`
+- bundled Higgs Audio v2 tokenizer weights from the official checkpoint
+- optional local `openai/whisper-base` transcription for reference prompts
 
-- **Backbone**: stock `transformers.Qwen3Model` (4B), weights remapped from the Higgs
-  checkpoint (`body.*` / `tied.embedding.*`).
-- **Audio head**: one fused multi-codebook embedding `[8×1026, 2560]`, tied as the
-  output head; 8 codebook tokens per autoregressive step with the delay pattern
-  (BOC=1024 / EOC=1025, cb0-EOC + wind-down stopping).
-- **Codec**: the Higgs Audio v2 tokenizer (vendored, from the SGLang-Omni tree). Its
-  weights are **bundled inside the official TTS checkpoint** under
-  `tied.embedding.modality_embeddings.0.model.*` — no separate codec download.
-- **Prompt**: the flat TTS format
-  `<|tts|> [<|ref_text|> transcript] [<|ref_audio|> …] <|text|> text <|audio|>`,
-  with reference-audio embeddings pasted over placeholder positions for voice cloning.
+Higgs Audio v3 is a text-to-speech model for expressive speech generation and zero-shot voice cloning. This repo uses the official Boson checkpoint through a standalone PyTorch/Transformers inference port derived from SGLang-Omni, without running the SGLang serving stack.
 
-Measured ~53 AR steps/s (≈2× realtime; codec runs at 25 frames/s) on an RTX 5070 Ti
-(16 GB), bf16 backbone + fp32 codec, ~11 GB VRAM.
+The model weights are not committed to this repo. Download them locally with `download_higgs_tts.py`.
 
-## Files
-
-| File | Purpose |
-|------|---------|
-| `chat_higgs_tts.py` | CLI: interactive REPL + single-prompt mode |
-| `higgs_tts_pipeline.py` | Standalone model/sampler/codec pipeline |
-| `higgs_audio_v2_tokenizer_hf.py` | Vendored codec architecture (from SGLang-Omni) |
-| `higgs_audio_v2_tokenizer_config.json` | Vendored codec config |
-| `download_higgs_tts.py` | One-shot weights download |
-
-## Setup
+## Install
 
 ```bash
-pip install torch torchaudio transformers tokenizers safetensors soundfile
-python download_higgs_tts.py   # fetches bosonai/higgs-audio-v3-tts-4b (~8.5 GB) into ./higgs-audio-v3-tts-4b
+git clone https://github.com/nexusjuan12/higgs-audio-v3-official-webui.git
+cd higgs-audio-v3-official-webui
+
+python3 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip setuptools wheel
+.venv/bin/python -m pip install torch torchaudio transformers tokenizers safetensors soundfile gradio
+.venv/bin/python download_higgs_tts.py
 ```
 
-Runtime is fully offline (`HF_HUB_OFFLINE=1` is set by the script).
-
-## Usage
+For this workstation, the known-good P100 environment used:
 
 ```bash
-# Single prompt -> wav
-python chat_higgs_tts.py -p "Hello, this is a test." -o out.wav
-
-# Voice cloning (transcript improves fidelity)
-python chat_higgs_tts.py -p "Have a nice day." --ref-audio ref.wav --ref-text "Reference transcript."
-
-# Inline control tags (see PROMPTING.md in the base model repo)
-python chat_higgs_tts.py -p "<|emotion:amusement|><|sfx:laughter|>Haha, no, seriously!"
-
-# Long-form: synthesize per paragraph, chain the first chunk's voice for consistency
-python chat_higgs_tts.py -p story.txt --split-paragraphs -o story.wav
-
-# Interactive REPL (/voice, /temp, /tokens, /play, ...)
-python chat_higgs_tts.py
+.venv/bin/python -m pip install --index-url https://download.pytorch.org/whl/cu121 \
+  "torch==2.4.1+cu121" "torchaudio==2.4.1+cu121"
+.venv/bin/python -m pip install \
+  "transformers==5.6.0" "tokenizers==0.22.2" "safetensors==0.8.0" \
+  "soundfile==0.13.1" "huggingface-hub==1.19.0" "gradio==6.18.0"
 ```
 
-The model naturally ends an utterance after ~20–30 s; `--split-paragraphs` handles
-long texts by synthesizing blank-line-separated paragraphs independently and reusing
-the first chunk's generated audio as the cloning reference for the rest.
+## Web UI
+
+Start:
+
+```bash
+./start_official_webui.sh
+```
+
+Default local URL:
+
+```text
+http://0.0.0.0:7862/
+```
+
+Stop:
+
+```bash
+./stop_official_webui.sh
+```
+
+The web UI supports:
+
+- plain TTS
+- zero-shot voice cloning from reference audio plus transcript
+- CPU Whisper auto-transcription for uploaded reference audio
+- saved voice prompt library in `voice_prompts/`
+- generated output history in `outputs/`
+- paragraph splitting for longer text
+
+Use `Save voice prompt as` to save the current reference audio and transcript as paired `.wav` and `.txt` files for reuse.
+
+## CLI
+
+Plain TTS:
+
+```bash
+.venv/bin/python chat_higgs_tts.py -p "Hello, this is a test." -o outputs/out.wav
+```
+
+Voice cloning:
+
+```bash
+.venv/bin/python chat_higgs_tts.py \
+  -p "Have a nice day." \
+  --ref-audio ref.wav \
+  --ref-text "Reference transcript." \
+  -o outputs/clone.wav
+```
+
+Long-form:
+
+```bash
+.venv/bin/python chat_higgs_tts.py -p story.txt --split-paragraphs -o outputs/story.wav
+```
+
+## How It Works
+
+The official weights do not have native `transformers` model support. This repo ports the SGLang-Omni inference path into a standalone pipeline:
+
+- stock `transformers.Qwen3Model` backbone with remapped official checkpoint weights
+- fused multi-codebook audio embedding/output head
+- 8-codebook autoregressive sampling with Higgs delay pattern
+- Higgs Audio v2 tokenizer architecture vendored locally
+- codec weights extracted from the official TTS checkpoint
+
+The prompt format is:
+
+```text
+<|tts|> [<|ref_text|> transcript] [<|ref_audio|> ...] <|text|> text <|audio|>
+```
+
+## Environment Overrides
+
+```bash
+HIGGS_OFFICIAL_VENV=/path/to/.venv
+HIGGS_OFFICIAL_MODEL_DIR=/path/to/higgs-audio-v3-tts-4b
+HIGGS_OFFICIAL_ASR_MODEL_DIR=/path/to/whisper-base
+HIGGS_OFFICIAL_VOICE_DIR=/path/to/voice_prompts
+HIGGS_OFFICIAL_OUTPUT_DIR=/path/to/outputs
+HIGGS_OFFICIAL_HOST=0.0.0.0
+HIGGS_OFFICIAL_PORT=7862
+HIGGS_OFFICIAL_DTYPE=auto
+HIGGS_OFFICIAL_ASR_DEVICE=cpu
+HIGGS_OFFICIAL_ASR_DTYPE=auto
+```
 
 ## Licensing
 
-- **Code in this repo**: Apache-2.0 (portions derived from
-  [sgl-project/sglang-omni](https://github.com/sgl-project/sglang-omni), Apache-2.0).
-- **Model weights**: *not* included here. They are distributed by Boson AI under the
-  Boson Higgs Audio v3 Research and Non-Commercial License — see the
-  [base model repo](https://huggingface.co/bosonai/higgs-audio-v3-tts-4b). Commercial
-  use of the weights requires a license from Boson AI.
+- Code in this repo: Apache-2.0, including portions derived from SGLang-Omni.
+- Model weights: distributed by Boson AI under the Boson Higgs Audio v3 Research and Non-Commercial License. Commercial use of the official weights requires a license from Boson AI.

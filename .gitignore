@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+*.pid
+outputs/
+voice_prompts/
+higgs-audio-v3-tts-4b/
+*.wav
+*.mp3
+*.flac
